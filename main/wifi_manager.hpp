@@ -1,10 +1,9 @@
 #ifndef WIFI_MANAGER_HPP
 #define WIFI_MANAGER_HPP
 
-// ── Điền thông tin WiFi của bạn vào đây ──────────────────────
-#define WIFI_SSID     "toi la ai"
-#define WIFI_PASSWORD "toilakhoi"
-// ─────────────────────────────────────────────────────────────
+// WIFI_SSID / WIFI_PASSWORD định nghĩa trong wifi_credentials.h (không commit —
+// xem wifi_credentials.h.example để tạo file của bạn).
+#include "wifi_credentials.h"
 
 // Kết nối WiFi và block cho đến khi có IP (hoặc thất bại sau 10s).
 // Gọi trước time_manager_init().
