@@ -12,7 +12,7 @@ Cách chạy:
   2. Terminal thứ 5 chạy sender này:
        python AI_Sender.py --port COM3
 """
-import argparse, json, pathlib, time
+import argparse, contextlib, json, os, pathlib, time
 from typing import Optional, Tuple
 
 try:
@@ -32,6 +32,8 @@ parser.add_argument("--stale",    type=float, default=5.0,
 args = parser.parse_args()
 
 SHARED_FILE  = pathlib.Path(__file__).parent / "shared_counts.json"
+LOCK_FILE    = SHARED_FILE.with_suffix(".lock")
+LOCK_STALE_S = 5.0
 AI_MSG_HEADER = 0xAA
 
 # ── Xóa file cũ ngay khi khởi động ──────────────────────────────
@@ -41,24 +43,68 @@ if SHARED_FILE.exists():
     print("[INFO] Da xoa shared_counts.json cu")
 
 # ── Helpers ───────────────────────────────────────────────────────
-def read_counts() -> Tuple[int, int, int, int]:
-    """Đọc counts từ file JSON. Hướng nào stale → trả về 0."""
-    if not SHARED_FILE.exists():
-        return 0, 0, 0, 0
+@contextlib.contextmanager
+def locked_shared_file(timeout: float = 2.0):
+    """Khoa file de 4 script AI_*.py khong ghi de len luc sender dang reset delta."""
+    deadline = time.time() + timeout
+    fd = None
+    while fd is None:
+        try:
+            fd = os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        except OSError:
+            # Windows co the tra PermissionError thay vi FileExistsError
+            # khi 2 tien trinh cham lock file cung luc.
+            try:
+                if time.time() - os.path.getmtime(LOCK_FILE) > LOCK_STALE_S:
+                    os.remove(LOCK_FILE)  # lock mo coi do tien trinh cu bi crash
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise TimeoutError("Khong lay duoc lock shared_counts.json")
+            time.sleep(0.005)
     try:
-        with open(SHARED_FILE, "r") as f:
-            data = json.load(f)
-    except Exception:
+        data = {}
+        if SHARED_FILE.exists():
+            with open(SHARED_FILE, "r") as f:
+                data = json.load(f)
+        yield data
+        tmp = SHARED_FILE.with_suffix(".tmp")
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        tmp.replace(SHARED_FILE)
+    finally:
+        os.close(fd)
+        try:
+            os.remove(LOCK_FILE)
+        except FileNotFoundError:
+            pass
+
+def read_and_reset_counts() -> Tuple[int, int, int, int]:
+    """Doc so xe MOI (delta) tich luy tu lan gui truoc, roi reset ve 0.
+    Huong nao qua stale (script AI dung/crash) thi coi nhu 0."""
+    if not SHARED_FILE.exists():
         return 0, 0, 0, 0
 
     now = time.time()
-    def get(direction: str) -> int:
-        entry = data.get(direction, {})
-        if now - entry.get("ts", 0) > args.stale:
-            return 0
-        return min(255, max(0, int(entry.get("count", 0))))
 
-    return get("north"), get("south"), get("east"), get("west")
+    def take(data: dict, direction: str) -> int:
+        entry = data.get(direction, {})
+        is_stale = (now - entry.get("ts", 0)) > args.stale
+        raw = 0 if is_stale else int(entry.get("delta", 0))
+        entry["delta"] = 0
+        data[direction] = entry
+        return min(255, max(0, raw))
+
+    try:
+        with locked_shared_file() as data:
+            return (
+                take(data, "north"), take(data, "south"),
+                take(data, "east"),  take(data, "west"),
+            )
+    except Exception as e:
+        print(f"\n[WARN] Loi doc shared file: {e}")
+        return 0, 0, 0, 0
 
 def build_frame(n: int, s: int, e: int, w: int) -> bytes:
     crc = n ^ s ^ e ^ w
@@ -88,7 +134,7 @@ try:
                 time.sleep(3)
                 continue
 
-        n, s, e, w = read_counts()
+        n, s, e, w = read_and_reset_counts()
         frame = build_frame(n, s, e, w)
 
         try:

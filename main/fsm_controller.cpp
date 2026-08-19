@@ -78,23 +78,25 @@ void FSMController::applyStateConfig(void) {
 
 // ============================================================
 // Chu kỳ chuyển trạng thái (200s tổng):
-//   N_GREEN → N_YELLOW → S_GREEN → S_YELLOW →
-//   E_GREEN → E_YELLOW → W_GREEN → W_YELLOW → (quay lại N_GREEN)
+//   N_GREEN → N_YELLOW → E_GREEN → E_YELLOW →
+//   S_GREEN → S_YELLOW → W_GREEN → W_YELLOW → (quay lại N_GREEN)
 //
-// Trả về true nếu vừa bắt đầu chu kỳ MỚI (N_GREEN),
-// dùng để main.cpp gọi recalculate().
+// Trả về true khi VỪA VÀO W_YELLOW (còn 5s trước khi chu kỳ mới bắt đầu).
+// main.cpp dùng thời điểm này để gọi recalculate() SỚM, để khi FSM chuyển
+// sang N_GREEN thì time_calc đã có giá trị mới — tránh việc hướng Bắc bị
+// chốt thời lượng bằng giá trị cũ (lệch 1 chu kỳ) như trước đây.
 // ============================================================
 bool FSMController::handleStateTransition(void) {
     FSMState next;
     switch (current_state) {
         case FSM_NORTH_GREEN:  next = FSM_NORTH_YELLOW; break;
-        case FSM_NORTH_YELLOW: next = FSM_SOUTH_GREEN;  break;
-        case FSM_SOUTH_GREEN:  next = FSM_SOUTH_YELLOW; break;
-        case FSM_SOUTH_YELLOW: next = FSM_EAST_GREEN;   break;
+        case FSM_NORTH_YELLOW: next = FSM_EAST_GREEN;   break;
         case FSM_EAST_GREEN:   next = FSM_EAST_YELLOW;  break;
-        case FSM_EAST_YELLOW:  next = FSM_WEST_GREEN;   break;
-        case FSM_WEST_GREEN:   next = FSM_WEST_YELLOW;  break;
-        case FSM_WEST_YELLOW:  next = FSM_NORTH_GREEN;  break;  // ← chu kỳ mới
+        case FSM_EAST_YELLOW:  next = FSM_SOUTH_GREEN;  break;
+        case FSM_SOUTH_GREEN:  next = FSM_SOUTH_YELLOW; break;
+        case FSM_SOUTH_YELLOW: next = FSM_WEST_GREEN;   break;
+        case FSM_WEST_GREEN:   next = FSM_WEST_YELLOW;  break;  // ← còn 5s vàng để tính lại
+        case FSM_WEST_YELLOW:  next = FSM_NORTH_GREEN;  break;
         default:               next = FSM_NORTH_GREEN;  break;
     }
 
@@ -104,12 +106,13 @@ bool FSMController::handleStateTransition(void) {
     applyStateConfig();
     ESP_LOGI(TAG, "→ %s (%ums)", getStateName(current_state), state_duration);
 
-    return (current_state == FSM_NORTH_GREEN);  // true = chu kỳ mới bắt đầu
+    return (current_state == FSM_WEST_YELLOW);  // true = đủ dữ liệu, tính lại ngay
 }
 
 // ============================================================
 // update() — gọi mỗi TICK_INTERVAL_MS
-// Trả về true nếu chu kỳ 200s vừa hoàn thành (để recalculate)
+// Trả về true khi FSM vừa vào W_YELLOW (còn 5s trước khi chu kỳ mới
+// bắt đầu) — đủ để main.cpp gọi recalculate() kịp trước N_GREEN.
 // ============================================================
 bool FSMController::update(uint32_t elapsed_ms) {
     state_enter_time += elapsed_ms;

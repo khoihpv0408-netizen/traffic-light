@@ -73,14 +73,16 @@ static void traffic_control_task(void *arg) {
             }
 
             // ── 2. Cập nhật FSM ────────────────────────────────────
-            // update() trả true khi chu kỳ 200s hoàn thành
-            // (tức là FSM vừa quay lại NORTH_GREEN)
-            bool new_cycle = g_fsm->update(TICK_MS);
+            // update() trả true khi FSM vừa vào WEST_YELLOW — còn 5s
+            // trước khi chu kỳ mới (NORTH_GREEN) bắt đầu, đủ để tính lại
+            // và có sẵn giá trị mới cho CẢ 4 hướng ngay từ đầu chu kỳ sau
+            // (tránh hướng Bắc bị chốt thời lượng bằng giá trị cũ).
+            bool ready_to_recalc = g_fsm->update(TICK_MS);
 
-            if (new_cycle) {
+            if (ready_to_recalc) {
                 // Khi video hết, AI gửi toàn 0 → recalculate() tự gọi reset() → 45s mặc định.
                 g_time_calc->recalculate(acc_north, acc_south, acc_east, acc_west);
-                ESP_LOGI(TAG, "Chu ky moi: N=%ds S=%ds E=%ds W=%ds",
+                ESP_LOGI(TAG, "Tinh truoc chu ky moi (con 5s vang Tay): N=%ds S=%ds E=%ds W=%ds",
                          g_time_calc->getNorthGreenTime(),
                          g_time_calc->getSouthGreenTime(),
                          g_time_calc->getEastGreenTime(),
